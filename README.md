@@ -1,6 +1,6 @@
 # website-backup-s3
 
-網站備份腳本：將網站目錄與 MySQL 資料庫打包成 `tar.gz`，並上傳到 AWS S3 Bucket。
+網站備份腳本：將網站目錄與 MySQL 資料庫打包成 `tar.xz`（xz 最高壓縮等級），並上傳到 AWS S3 Bucket。
 
 ## 功能
 
@@ -13,7 +13,7 @@
 ## 需求
 
 - Linux + Bash
-- `tar`、`gzip`
+- `tar`、`xz`：`sudo apt install xz-utils`（CentOS／RHEL 為 `yum install xz`）
 - `mysqldump`（或 `mariadb-dump`）：`sudo apt install mysql-client` 或 `mariadb-client`
 - [AWS CLI](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html)
 - 一組可寫入目標 Bucket 的 AWS 金鑰（建議建立專用 IAM 使用者，只授予該 Bucket 的 `s3:PutObject` 權限）
@@ -80,8 +80,12 @@ chmod 600 conf.d/www.example.com.conf
 例如 `conf.d/www.example.com.conf` 備份後：
 
 ```
-s3://<bucket>/www.example.com_20261215_030000.tar.gz
+s3://<bucket>/www.example.com_20261215_030000.tar.xz
 ```
+
+> 壓縮使用 `xz -9`，壓縮率比 gzip 高，但耗時較長、記憶體用量較大（每個執行緒約 700MB，
+> 腳本以 `--memlimit-compress=50%` 限制為實體記憶體的一半，必要時自動減少執行緒）。
+> 網站目錄大時請留意備份所需時間。
 
 壓縮檔內部結構：
 
@@ -96,8 +100,8 @@ www.example.com/
 
 ```bash
 # 從 S3 下載並解壓縮
-aws s3 cp s3://<bucket>/www.example.com_20261215_030000.tar.gz .
-tar xzf www.example.com_20261215_030000.tar.gz
+aws s3 cp s3://<bucket>/www.example.com_20261215_030000.tar.xz .
+tar xf www.example.com_20261215_030000.tar.xz
 
 # 還原網站檔案
 cp -a www.example.com/app/. /path/to/site/

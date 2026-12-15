@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 #
 # 網站備份腳本
-#   1. 將 APP_DIR 目錄與 MYSQL_DATABASE 資料庫打包成 tar.gz
+#   1. 將 APP_DIR 目錄與 MYSQL_DATABASE 資料庫打包成 tar.xz
 #   2. 上傳到 AWS S3 Bucket 根目錄
 #
 # 用法：
 #   ./backup.sh                      備份 conf.d/*.conf（略過 example.conf）
 #   ./backup.sh conf.d/site-a.conf   備份指定的 conf（可指定多個）
 #
-# 壓縮檔名稱：<conf 檔名去掉 .conf>_YYYYmmdd_HHMMSS.tar.gz
+# 壓縮檔名稱：<conf 檔名去掉 .conf>_YYYYmmdd_HHMMSS.tar.xz
 # 壓縮檔結構：<name>/app/ 與 <name>/database/<MYSQL_DATABASE>.sql
 
 set -euo pipefail
@@ -43,6 +43,7 @@ find_dump_cmd() {
 check_deps() {
     local missing=0
     command -v tar >/dev/null 2>&1 || { err "找不到 tar"; missing=1; }
+    command -v xz >/dev/null 2>&1 || { err "找不到 xz，請先安裝（apt install xz-utils 或 yum install xz）"; missing=1; }
     command -v aws >/dev/null 2>&1 || { err "找不到 aws cli，請先安裝 AWS CLI"; missing=1; }
     if ! find_dump_cmd >/dev/null; then
         err "找不到 mysqldump，請安裝 mysql-client 或 mariadb-client（apt install mysql-client）"
@@ -99,7 +100,7 @@ backup_one() {
     local timestamp archive_name tmp_base
     local workdir
     timestamp="$(date '+%Y%m%d_%H%M%S')"
-    archive_name="${name}_${timestamp}.tar.gz"
+    archive_name="${name}_${timestamp}.tar.xz"
     tmp_base="${BACKUP_TMP_DIR:-/tmp}"
     [[ -d "$tmp_base" ]] || { err "[$name] BACKUP_TMP_DIR 不存在：$tmp_base"; return 1; }
 
@@ -163,12 +164,16 @@ backup_one() {
 
     local archive="$workdir/$archive_name"
     log "[$name] 打包：$app_dir -> $archive_name"
-    if ! tar -czf "$archive" \
+    # tar 輸出經管線交給 xz 壓縮（最高壓縮等級 -9、多執行緒 -T0）。
+    # --memlimit-compress 限制記憶體用量（-9 每個執行緒約需 700MB），
+    # 超過時 xz 會自動減少執行緒數，避免記憶體不足被系統終止。
+    if ! tar -cf - \
             ${tar_args[@]+"${tar_args[@]}"} \
             --transform "s,^\./,${esc_name}/app/," \
             --transform "s,^\.\$,${esc_name}/app," \
             -C "$app_dir" . \
-            -C "$workdir/stage" "$name"; then
+            -C "$workdir/stage" "$name" \
+        | xz -9 -T0 --memlimit-compress=50% > "$archive"; then
         err "[$name] 打包失敗"
         return 1
     fi
