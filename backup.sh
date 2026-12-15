@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 #
 # 網站備份腳本
-#   1. 將 APP_DIR 目錄與 MYSQL_DATABASE 資料庫打包成 tar.xz
-#   2. 上傳到 AWS S3 Bucket 根目錄
+#   1. 將 APP_DIR 目錄與 MYSQL_DATABASE 資料庫打包成 tar.gz
+#   2. 上傳到 AWS S3 Bucket 的「日期」目錄下
 #
 # 用法：
 #   ./backup.sh                      備份 conf.d/*.conf（略過 example.conf）
 #   ./backup.sh conf.d/site-a.conf   備份指定的 conf（可指定多個）
 #
-# 壓縮檔名稱：<conf 檔名去掉 .conf>_YYYYmmdd_HHMMSS.tar.xz
+# S3 路徑：<YYYYmmdd>/<conf 檔名去掉 .conf>_<HHMMSS>.tar.gz
+#   例如 20261215/www.example.com_030000.tar.gz
 # 壓縮檔結構：<name>/app/ 與 <name>/database/<MYSQL_DATABASE>.sql
 
 set -euo pipefail
@@ -43,7 +44,6 @@ find_dump_cmd() {
 check_deps() {
     local missing=0
     command -v tar >/dev/null 2>&1 || { err "找不到 tar"; missing=1; }
-    command -v xz >/dev/null 2>&1 || { err "找不到 xz，請先安裝（apt install xz-utils 或 yum install xz）"; missing=1; }
     command -v aws >/dev/null 2>&1 || { err "找不到 aws cli，請先安裝 AWS CLI"; missing=1; }
     if ! find_dump_cmd >/dev/null; then
         err "找不到 mysqldump，請安裝 mysql-client 或 mariadb-client（apt install mysql-client）"
@@ -97,10 +97,14 @@ backup_one() {
     local dump_cmd
     dump_cmd="$(find_dump_cmd)"
 
-    local timestamp archive_name tmp_base
+    # S3 物件路徑：<日期>/<conf 名稱>_<時間>.tar.gz，例如 20261215/www.example.com_030000.tar.gz
+    local now backup_date backup_time archive_name s3_key tmp_base
     local workdir
-    timestamp="$(date '+%Y%m%d_%H%M%S')"
-    archive_name="${name}_${timestamp}.tar.xz"
+    now="$(date '+%Y%m%d %H%M%S')"   # 一次取得日期與時間，避免跨午夜時兩者不一致
+    backup_date="${now% *}"
+    backup_time="${now#* }"
+    archive_name="${name}_${backup_time}.tar.gz"
+    s3_key="${backup_date}/${archive_name}"
     tmp_base="${BACKUP_TMP_DIR:-/tmp}"
     [[ -d "$tmp_base" ]] || { err "[$name] BACKUP_TMP_DIR 不存在：$tmp_base"; return 1; }
 
@@ -164,28 +168,24 @@ backup_one() {
 
     local archive="$workdir/$archive_name"
     log "[$name] 打包：$app_dir -> $archive_name"
-    # tar 輸出經管線交給 xz 壓縮（最高壓縮等級 -9、多執行緒 -T0）。
-    # --memlimit-compress 限制記憶體用量（-9 每個執行緒約需 700MB），
-    # 超過時 xz 會自動減少執行緒數，避免記憶體不足被系統終止。
-    if ! tar -cf - \
+    if ! tar -czf "$archive" \
             ${tar_args[@]+"${tar_args[@]}"} \
             --transform "s,^\./,${esc_name}/app/," \
             --transform "s,^\.\$,${esc_name}/app," \
             -C "$app_dir" . \
-            -C "$workdir/stage" "$name" \
-        | xz -9 -T0 --memlimit-compress=50% > "$archive"; then
+            -C "$workdir/stage" "$name"; then
         err "[$name] 打包失敗"
         return 1
     fi
 
-    # 3. 上傳到 S3 Bucket 根目錄
-    log "[$name] 上傳到 s3://$AWS_S3_BUCKET/$archive_name"
-    if ! aws s3 cp "$archive" "s3://$AWS_S3_BUCKET/$archive_name" --only-show-errors; then
+    # 3. 上傳到 S3 Bucket 的「日期」目錄下
+    log "[$name] 上傳到 s3://$AWS_S3_BUCKET/$s3_key"
+    if ! aws s3 cp "$archive" "s3://$AWS_S3_BUCKET/$s3_key" --only-show-errors; then
         err "[$name] 上傳 S3 失敗"
         return 1
     fi
 
-    log "[$name] 完成：s3://$AWS_S3_BUCKET/$archive_name"
+    log "[$name] 完成：s3://$AWS_S3_BUCKET/$s3_key"
 }
 
 main() {

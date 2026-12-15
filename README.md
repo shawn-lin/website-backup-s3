@@ -1,19 +1,19 @@
 # website-backup-s3
 
-網站備份腳本：將網站目錄與 MySQL 資料庫打包成 `tar.xz`（xz 最高壓縮等級），並上傳到 AWS S3 Bucket。
+網站備份腳本：將網站目錄與 MySQL 資料庫打包成 `tar.gz`，並上傳到 AWS S3 Bucket。
 
 ## 功能
 
 - 一次打包網站目錄（`APP_DIR`）與指定資料庫（`MYSQL_DATABASE`）
 - 支援排除項目（`APP_EXCLUDE`）
-- 上傳到 AWS S3 Bucket 根目錄
+- 上傳到 AWS S3 Bucket，依備份日期分目錄（`YYYYmmdd/<網站名稱>_HHMMSS.tar.gz`）
 - 一個 conf 檔代表一個網站，可一次備份多個網站；單一網站失敗不影響其他網站
 - 資料庫密碼透過暫存設定檔傳遞，不會出現在命令列；暫存檔在結束後自動清除
 
 ## 需求
 
 - Linux + Bash
-- `tar`、`xz`：`sudo apt install xz-utils`（CentOS／RHEL 為 `yum install xz`）
+- `tar`、`gzip`
 - `mysqldump`（或 `mariadb-dump`）：`sudo apt install mysql-client` 或 `mariadb-client`
 - [AWS CLI](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html)
 - 一組可寫入目標 Bucket 的 AWS 金鑰（建議建立專用 IAM 使用者，只授予該 Bucket 的 `s3:PutObject` 權限）
@@ -75,17 +75,24 @@ chmod 600 conf.d/www.example.com.conf
 
 ## 備份檔命名與內容
 
-壓縮檔名稱為「設定檔名稱（去掉 `.conf`）+ 日期時間」，直接放在 Bucket 根目錄。
+壓縮檔名稱為「設定檔名稱（去掉 `.conf`）`_備份時間（HHMMSS）.tar.gz`」，放在 Bucket 內以**備份當天日期**（`YYYYmmdd`）命名的目錄下。
 
-例如 `conf.d/www.example.com.conf` 備份後：
+例如 `conf.d/www.example.com.conf` 在 2026-12-15 03:00:00 備份後：
 
 ```
-s3://<bucket>/www.example.com_20261215_030000.tar.xz
+s3://<bucket>/20261215/www.example.com_030000.tar.gz
 ```
 
-> 壓縮使用 `xz -9`，壓縮率比 gzip 高，但耗時較長、記憶體用量較大（每個執行緒約 700MB，
-> 腳本以 `--memlimit-compress=50%` 限制為實體記憶體的一半，必要時自動減少執行緒）。
-> 網站目錄大時請留意備份所需時間。
+同一天所有網站的備份會放在同一個日期目錄：
+
+```
+<bucket>/
+└── 20261215/
+    ├── www.example.com_030000.tar.gz
+    └── www.another-site.com_030045.tar.gz
+```
+
+> 日期與時間以執行腳本那台主機的本地時間為準。檔名含時間，同一天重複執行不會覆蓋先前的備份。
 
 壓縮檔內部結構：
 
@@ -100,8 +107,8 @@ www.example.com/
 
 ```bash
 # 從 S3 下載並解壓縮
-aws s3 cp s3://<bucket>/www.example.com_20261215_030000.tar.xz .
-tar xf www.example.com_20261215_030000.tar.xz
+aws s3 cp s3://<bucket>/20261215/www.example.com_030000.tar.gz .
+tar xzf www.example.com_030000.tar.gz
 
 # 還原網站檔案
 cp -a www.example.com/app/. /path/to/site/
