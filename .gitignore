@@ -1,0 +1,3 @@
+# 設定檔含資料庫密碼與 AWS 金鑰，不可進入版本控制
+conf.d/*.conf
+!conf.d/example.conf
