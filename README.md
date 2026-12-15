@@ -50,7 +50,7 @@ chmod 600 conf.d/www.example.com.conf
 | 欄位 | 必填 | 說明 |
 |---|---|---|
 | `APP_DIR` | 是 | 要備份的網站目錄（絕對路徑） |
-| `APP_EXCLUDE` | 否 | 排除項目，以逗號分隔，例如 `'cache,*.log,node_modules'` |
+| `APP_EXCLUDE` | 否 | 排除項目，以逗號分隔，路徑相對於 `APP_DIR` 根目錄，例如 `.git,.env,vendor,storage/logs`（詳見下方說明） |
 | `MYSQL_HOST` | 否 | 資料庫主機，留空使用預設值 |
 | `MYSQL_PORT` | 否 | 資料庫埠號，留空使用預設值 |
 | `MYSQL_USERNAME` | 是 | 資料庫帳號 |
@@ -61,6 +61,14 @@ chmod 600 conf.d/www.example.com.conf
 | `AWS_SECRET_ACCESS_KEY` | 是 | AWS 私密存取金鑰 |
 | `AWS_DEFAULT_REGION` | 是 | Bucket 所在區域，例如 `ap-northeast-1` |
 | `BACKUP_TMP_DIR` | 否 | 暫存目錄，預設 `/tmp` |
+
+### APP_EXCLUDE 規則
+
+- 每一項都是**相對於 `APP_DIR` 根目錄**的路徑，只比對該位置。
+  例如 `APP_DIR=/var/www/site`、`APP_EXCLUDE=vendor` 只排除 `/var/www/site/vendor`，不會排除 `/var/www/site/sub/vendor`。
+- 開頭的 `./` 或 `/`、結尾的 `/` 可寫可不寫，`vendor`、`./vendor`、`/vendor/` 等效。
+- 子目錄請寫完整相對路徑，例如 `storage/logs`、`public/uploads/tmp`。
+- 萬用字元 `*` 可跨目錄比對，例如 `*.log` 會排除所有 `.log` 檔。
 
 > 設定檔是以 shell 語法載入的。值含空白或特殊字元（`$ " \ ! *` 等）時，請用單引號包住，
 > 例如 `MYSQL_PASSWORD='p@ss$word'`。

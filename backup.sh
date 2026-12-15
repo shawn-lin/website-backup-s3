@@ -138,16 +138,21 @@ backup_one() {
     fi
 
     # 2. 打包網站目錄與資料庫匯出檔
-    local -a tar_args=()
+    local -a tar_args=(--anchored)
     if [[ -n "${APP_EXCLUDE:-}" ]]; then
         local -a excludes
         local item
         IFS=',' read -r -a excludes <<< "$APP_EXCLUDE"
-        for item in "${excludes[@]}"; do
+        # ${arr[@]+...} 寫法讓 bash 4.4 以前的版本在陣列為空時不會因 set -u 報錯
+        for item in ${excludes[@]+"${excludes[@]}"}; do
             # 去除前後空白
             item="${item#"${item%%[![:space:]]*}"}"
             item="${item%"${item##*[![:space:]]}"}"
-            [[ -n "$item" ]] && tar_args+=("--exclude=$item")
+            # 一律視為相對於 APP_DIR 根目錄的路徑：去掉開頭的 ./ 或 /、結尾的 /，再加上 ./
+            item="${item#./}"
+            item="${item#/}"
+            item="${item%/}"
+            [[ -n "$item" ]] && tar_args+=("--exclude=./$item")
         done
     fi
 
@@ -159,7 +164,7 @@ backup_one() {
     local archive="$workdir/$archive_name"
     log "[$name] 打包：$app_dir -> $archive_name"
     if ! tar -czf "$archive" \
-            "${tar_args[@]}" \
+            ${tar_args[@]+"${tar_args[@]}"} \
             --transform "s,^\./,${esc_name}/app/," \
             --transform "s,^\.\$,${esc_name}/app," \
             -C "$app_dir" . \
