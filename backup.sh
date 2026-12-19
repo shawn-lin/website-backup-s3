@@ -179,11 +179,28 @@ backup_one() {
     fi
 
     # 3. 上傳到 S3 Bucket 的「日期」目錄下
+    # 暫時性的網路中斷常見，因此失敗時重試；每次失敗都把 aws 回傳的訊息寫入 log。
     log "[$name] 上傳到 s3://$AWS_S3_BUCKET/$s3_key"
-    if ! aws s3 cp "$archive" "s3://$AWS_S3_BUCKET/$s3_key" --only-show-errors; then
-        err "[$name] 上傳 S3 失敗"
+    local max_attempts=3 attempt=1 uploaded=0 upload_out wait_sec
+    while [[ "$attempt" -le "$max_attempts" ]]; do
+        if upload_out="$(aws s3 cp "$archive" "s3://$AWS_S3_BUCKET/$s3_key" --only-show-errors 2>&1)"; then
+            uploaded=1
+            break
+        fi
+        upload_out="${upload_out//$'\n'/ }"   # aws 的多行訊息合併成一行，方便 grep
+        err "[$name] 上傳 S3 失敗（第 $attempt/$max_attempts 次）：${upload_out:-（aws 沒有回傳訊息）}"
+        if [[ "$attempt" -lt "$max_attempts" ]]; then
+            wait_sec=$((attempt * ${UPLOAD_RETRY_WAIT:-60}))
+            warn "[$name] ${wait_sec} 秒後重試上傳"
+            sleep "$wait_sec"
+        fi
+        attempt=$((attempt + 1))
+    done
+    if [[ "$uploaded" -ne 1 ]]; then
+        err "[$name] 上傳 S3 失敗，已重試 $max_attempts 次，放棄（本次備份未保留）"
         return 1
     fi
+    [[ "$attempt" -gt 1 ]] && log "[$name] 第 $attempt 次嘗試上傳成功"
 
     log "[$name] 完成：s3://$AWS_S3_BUCKET/$s3_key"
 }
@@ -215,14 +232,19 @@ main() {
     fi
 
     local total=${#confs[@]} failed=0 conf
+    local -a failed_names=()
     for conf in "${confs[@]}"; do
         # 每個網站獨立行程，單一失敗不影響其他網站
         if ! BACKUP_WORKER=1 bash "$SELF" "$conf"; then
             failed=$((failed + 1))
+            failed_names+=("$(basename "$conf" .conf)")
         fi
     done
 
     log "全部完成：成功 $((total - failed))，失敗 $failed（共 $total）"
+    if [[ "$failed" -gt 0 ]]; then
+        err "失敗的網站：${failed_names[*]}"
+    fi
     [[ "$failed" -eq 0 ]]
 }
 
